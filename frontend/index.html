@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MediSafe AI - Drug Interaction Checker</title>
+    
+    <!-- TailwindCSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Custom Tailwind Config -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'medisafe': {
+                            50: '#f0f9ff',
+                            100: '#e0f2fe',
+                            200: '#b9e5fe',
+                            300: '#7cd3fd',
+                            400: '#36befa',
+                            500: '#0ca5eb',
+                            600: '#0084c9',
+                            700: '#0169a3',
+                            800: '#065986',
+                            900: '#0b4a6f',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    
+    <!-- Marked.js for Markdown rendering -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    
+    <style>
+        /* Custom scrollbar */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #f1f5f9;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+        
+        /* Pulse animation for loading */
+        @keyframes pulse-ring {
+            0% { transform: scale(0.33); }
+            40%, 50% { opacity: 0; }
+            100% { opacity: 0; }
+        }
+        
+        .loading-pulse {
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: .5; }
+        }
+        
+        /* Severity badges */
+        .severity-major { 
+            background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
+        }
+        .severity-moderate { 
+            background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+        }
+        .severity-minor { 
+            background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        }
+        .severity-none { 
+            background: linear-gradient(135deg, #6b7280 0%, #4b5563 100%);
+        }
+        
+        /* Markdown content styling */
+        .markdown-content h1, .markdown-content h2 { 
+            font-weight: 700; 
+            margin-top: 1rem; 
+        }
+        .markdown-content p { margin: 0.5rem 0; }
+        .markdown-content ul { list-style-type: disc; padding-left: 1.5rem; margin: 0.5rem 0; }
+        .markdown-content li { margin: 0.25rem 0; }
+        .markdown-content strong { font-weight: 600; }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen">
+    <!-- Header -->
+    <header class="bg-gradient-to-r from-medisafe-600 to-medisafe-800 shadow-lg">
+        <div class="max-w-4xl mx-auto px-4 py-6">
+            <div class="flex items-center gap-3">
+                <div class="bg-white/20 p-2 rounded-lg">
+                    <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" 
+                              d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z">
+                        </path>
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-2xl font-bold text-white">MediSafe AI</h1>
+                    <p class="text-medisafe-100 text-sm">Drug Interaction Checker</p>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="max-w-4xl mx-auto px-4 py-8">
+        <!-- Disclaimer Banner -->
+        <div class="bg-amber-50 border-l-4 border-amber-500 p-4 mb-6 rounded-r-lg">
+            <div class="flex items-start gap-3">
+                <svg class="w-5 h-5 text-amber-600 mt-0.5 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                    <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
+                </svg>
+                <p class="text-sm text-amber-800">
+                    <strong>Educational purposes only.</strong> This tool provides general information about potential drug interactions. 
+                    Always consult your doctor or pharmacist before making medication decisions.
+                </p>
+            </div>
+        </div>
+
+        <!-- Check Form Card -->
+        <div class="bg-white rounded-xl shadow-md p-6 mb-6">
+            <h2 class="text-lg font-semibold text-gray-800 mb-4">Check Drug Interaction</h2>
+            
+            <form id="checkForm" class="space-y-4">
+                <div class="grid md:grid-cols-2 gap-4">
+                    <!-- Drug 1 Input -->
+                    <div class="relative">
+                        <label for="drug1" class="block text-sm font-medium text-gray-700 mb-1">
+                            Drug 1
+                        </label>
+                        <input type="text" 
+                               id="drug1" 
+                               name="drug1"
+                               placeholder="e.g., Advil, Lisinopril, Aspirin"
+                               autocomplete="off"
+                               class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-medisafe-500 focus:border-medisafe-500 transition-colors"
+                               required>
+                        <div id="drug1Suggestions" class="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg hidden max-h-60 overflow-auto"></div>
+                    </div>
+                    
+                    <!-- Drug 2 Input -->
+                    <div class="relative">
+                        <label for="drug2" class="block text-sm font-medium text-gray-700 mb-1">
+                            Drug 2
+                        </label>
+                        <input type="text" 
+                               id="drug2" 
+                               name="drug2"
+                               placeholder="e.g., Tylenol, Warfarin, Metformin"
+                               autocomplete="off"
+                               class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-medisafe-500 focus:border-medisafe-500 transition-colors"
+                               required>
+                        <div id="drug2Suggestions" class="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg hidden max-h-60 overflow-auto"></div>
+                    </div>
+                </div>
+                
+                <button type="submit" 
+                        id="checkButton"
+                        class="w-full bg-gradient-to-r from-medisafe-500 to-medisafe-600 hover:from-medisafe-600 hover:to-medisafe-700 text-white font-medium py-3 px-6 rounded-lg transition-all transform hover:scale-[1.02] focus:ring-4 focus:ring-medisafe-200 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none">
+                    <span id="buttonText" class="flex items-center justify-center gap-2">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                        </svg>
+                        Check Interaction
+                    </span>
+                    <span id="loadingText" class="hidden flex items-center justify-center gap-2">
+                        <svg class="animate-spin w-5 h-5" fill="none" viewBox="0 0 24 24">
+                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                        </svg>
+                        Checking...
+                    </span>
+                </button>
+            </form>
+        </div>
+
+        <!-- Results Section (hidden by default) -->
+        <div id="resultsSection" class="hidden">
+            <!-- Result Card -->
+            <div id="resultCard" class="bg-white rounded-xl shadow-md overflow-hidden mb-6">
+                <!-- Severity Header -->
+                <div id="severityHeader" class="p-4">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            <span id="severityIcon" class="text-2xl"></span>
+                            <div>
+                                <h3 id="resultTitle" class="text-lg font-semibold text-white"></h3>
+                                <p id="drugPair" class="text-sm text-white/80"></p>
+                            </div>
+                        </div>
+                        <span id="severityBadge" class="px-3 py-1 bg-white/20 text-white text-sm font-medium rounded-full uppercase"></span>
+                    </div>
+                </div>
+                
+                <!-- Content -->
+                <div class="p-6 space-y-4">
+                    <!-- Drug Names -->
+                    <div class="flex flex-wrap gap-2">
+                        <span id="drug1Badge" class="inline-flex items-center gap-1 px-3 py-1 bg-medisafe-100 text-medisafe-700 rounded-full text-sm">
+                            <span class="font-medium" id="drug1Name"></span>
+                            <span class="text-medisafe-500" id="drug1Normalized"></span>
+                        </span>
+                        <span class="text-gray-400">+</span>
+                        <span id="drug2Badge" class="inline-flex items-center gap-1 px-3 py-1 bg-medisafe-100 text-medisafe-700 rounded-full text-sm">
+                            <span class="font-medium" id="drug2Name"></span>
+                            <span class="text-medisafe-500" id="drug2Normalized"></span>
+                        </span>
+                    </div>
+                    
+                    <!-- FDA Description (if available) -->
+                    <div id="fdaSection" class="hidden">
+                        <h4 class="text-sm font-medium text-gray-500 uppercase tracking-wide mb-2">FDA Information</h4>
+                        <p id="fdaDescription" class="text-gray-700 text-sm bg-gray-50 p-3 rounded-lg border border-gray-200"></p>
+                    </div>
+                    
+                    <!-- AI Explanation -->
+                    <div>
+                        <h4 class="text-sm font-medium text-gray-500 uppercase tracking-wide mb-2">Plain English Explanation</h4>
+                        <div id="aiExplanation" class="markdown-content text-gray-700 bg-gradient-to-br from-blue-50 to-indigo-50 p-4 rounded-lg border border-blue-100"></div>
+                    </div>
+                    
+                    <!-- Processing Time -->
+                    <div class="pt-4 border-t border-gray-100">
+                        <p id="processingTime" class="text-xs text-gray-400"></p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- History Section -->
+        <div class="bg-white rounded-xl shadow-md p-6">
+            <div class="flex items-center justify-between mb-4">
+                <h2 class="text-lg font-semibold text-gray-800">Recent Checks</h2>
+                <button id="refreshHistory" 
+                        class="text-medisafe-600 hover:text-medisafe-700 text-sm font-medium flex items-center gap-1">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                    </svg>
+                    Refresh
+                </button>
+            </div>
+            
+            <div id="historyList" class="space-y-2">
+                <div class="text-center py-8 text-gray-400">
+                    <svg class="w-12 h-12 mx-auto mb-2 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                    </svg>
+                    <p>No checks yet. Try checking a drug interaction above!</p>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-gray-100 border-t border-gray-200 mt-12">
+        <div class="max-w-4xl mx-auto px-4 py-6">
+            <div class="flex flex-col md:flex-row items-center justify-between gap-4">
+                <p class="text-sm text-gray-500">
+                    &copy; 2024 MediSafe AI - Educational Tool
+                </p>
+                <div class="flex items-center gap-4 text-sm text-gray-500">
+                    <span>Data: OpenFDA + RxNorm</span>
+                    <span>•</span>
+                    <span id="llmProvider">LLM: Loading...</span>
+                </div>
+            </div>
+        </div>
+    </footer>
+
+    <script>
+        // API Base URL
+        const API_BASE = 'http://localhost:8000';
+        
+        // DOM Elements
+        const checkForm = document.getElementById('checkForm');
+        const drug1Input = document.getElementById('drug1');
+        const drug2Input = document.getElementById('drug2');
+        const drug1Suggestions = document.getElementById('drug1Suggestions');
+        const drug2Suggestions = document.getElementById('drug2Suggestions');
+        const checkButton = document.getElementById('checkButton');
+        const buttonText = document.getElementById('buttonText');
+        const loadingText = document.getElementById('loadingText');
+        const resultsSection = document.getElementById('resultsSection');
+        const historyList = document.getElementById('historyList');
+        const refreshHistory = document.getElementById('refreshHistory');
+        const llmProviderSpan = document.getElementById('llmProvider');
+        
+        // Debounce function for API calls
+        function debounce(func, wait) {
+            let timeout;
+            return function executedFunction(...args) {
+                const later = () => {
+                    clearTimeout(timeout);
+                    func(...args);
+                };
+                clearTimeout(timeout);
+                timeout = setTimeout(later, wait);
+            };
+        }
+        
+        // Fetch drug suggestions
+        async function fetchSuggestions(query, targetElement) {
+            if (query.length < 1) {
+                targetElement.classList.add('hidden');
+                return;
+            }
+            
+            try {
+                const response = await fetch(`${API_BASE}/api/drugs/search?q=${encodeURIComponent(query)}&limit=8`);
+                const data = await response.json();
+                
+                if (data.suggestions && data.suggestions.length > 0) {
+                    targetElement.innerHTML = data.suggestions.map(drug => `
+                        <div class="suggestion-item px-4 py-2 hover:bg-medisafe-50 cursor-pointer border-b border-gray-100 last:border-0"
+                             data-name="${drug.name}">
+                            <span class="font-medium text-gray-800">${drug.name}</span>
+                            ${drug.generic_name ? `<span class="text-gray-400 text-sm ml-1">(${drug.generic_name})</span>` : ''}
+                            <span class="block text-xs text-gray-400">${drug.category}</span>
+                        </div>
+                    `).join('');
+                    targetElement.classList.remove('hidden');
+                    
+                    // Add click handlers
+                    targetElement.querySelectorAll('.suggestion-item').forEach(item => {
+                        item.addEventListener('click', () => {
+                            const input = targetElement.id === 'drug1Suggestions' ? drug1Input : drug2Input;
+                            input.value = item.dataset.name;
+                            targetElement.classList.add('hidden');
+                        });
+                    });
+                } else {
+                    targetElement.classList.add('hidden');
+                }
+            } catch (error) {
+                console.error('Error fetching suggestions:', error);
+                targetElement.classList.add('hidden');
+            }
+        }
+        
+        // Debounced suggestion fetchers
+        const debouncedFetchDrug1 = debounce((q) => fetchSuggestions(q, drug1Suggestions), 200);
+        const debouncedFetchDrug2 = debounce((q) => fetchSuggestions(q, drug2Suggestions), 200);
+        
+        // Input event listeners
+        drug1Input.addEventListener('input', (e) => debouncedFetchDrug1(e.target.value));
+        drug2Input.addEventListener('input', (e) => debouncedFetchDrug2(e.target.value));
+        
+        // Close suggestions on click outside
+        document.addEventListener('click', (e) => {
+            if (!drug1Input.contains(e.target) && !drug1Suggestions.contains(e.target)) {
+                drug1Suggestions.classList.add('hidden');
+            }
+            if (!drug2Input.contains(e.target) && !drug2Suggestions.contains(e.target)) {
+                drug2Suggestions.classList.add('hidden');
+            }
+        });
+        
+        // Check interaction
+        async function checkInteraction(drug1, drug2) {
+            // Show loading state
+            checkButton.disabled = true;
+            buttonText.classList.add('hidden');
+            loadingText.classList.remove('hidden');
+            
+            try {
+                const response = await fetch(`${API_BASE}/api/check`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ drug1, drug2 })
+                });
+                
+                if (!response.ok) {
+                    throw new Error('Failed to check interaction');
+                }
+                
+                const data = await response.json();
+                displayResult(data);
+                loadHistory(); // Refresh history
+                
+            } catch (error) {
+                console.error('Error:', error);
+                alert('Error checking interaction. Please try again.');
+            } finally {
+                // Reset button state
+                checkButton.disabled = false;
+                buttonText.classList.remove('hidden');
+                loadingText.classList.add('hidden');
+            }
+        }
+        
+        // Display result
+        function displayResult(data) {
+            resultsSection.classList.remove('hidden');
+            
+            const severity = data.interaction.severity;
+            const severityHeader = document.getElementById('severityHeader');
+            const severityIcon = document.getElementById('severityIcon');
+            const resultTitle = document.getElementById('resultTitle');
+            const severityBadge = document.getElementById('severityBadge');
+            const drugPair = document.getElementById('drugPair');
+            
+            // Set severity styling
+            severityHeader.className = `p-4 severity-${severity}`;
+            
+            const severityConfig = {
+                major: { icon: '⚠️', title: 'Major Interaction Found', color: 'text-red-600' },
+                moderate: { icon: '⚡', title: 'Moderate Interaction Found', color: 'text-amber-600' },
+                minor: { icon: 'ℹ️', title: 'Minor Interaction Found', color: 'text-green-600' },
+                none: { icon: '✅', title: 'No Interaction Found', color: 'text-gray-600' }
+            };
+            
+            const config = severityConfig[severity] || severityConfig.none;
+            severityIcon.textContent = config.icon;
+            resultTitle.textContent = config.title;
+            severityBadge.textContent = severity;
+            drugPair.textContent = `${data.drugs.drug1.normalized} + ${data.drugs.drug2.normalized}`;
+            
+            // Drug badges
+            document.getElementById('drug1Name').textContent = data.drugs.drug1.input;
+            document.getElementById('drug1Normalized').textContent = 
+                data.drugs.drug1.input.toLowerCase() !== data.drugs.drug1.normalized.toLowerCase() 
+                    ? `→ ${data.drugs.drug1.normalized}` : '';
+            
+            document.getElementById('drug2Name').textContent = data.drugs.drug2.input;
+            document.getElementById('drug2Normalized').textContent = 
+                data.drugs.drug2.input.toLowerCase() !== data.drugs.drug2.normalized.toLowerCase() 
+                    ? `→ ${data.drugs.drug2.normalized}` : '';
+            
+            // FDA Description
+            const fdaSection = document.getElementById('fdaSection');
+            if (data.interaction.fda_description) {
+                fdaSection.classList.remove('hidden');
+                document.getElementById('fdaDescription').textContent = data.interaction.fda_description;
+            } else {
+                fdaSection.classList.add('hidden');
+            }
+            
+            // AI Explanation (render as markdown)
+            const aiExplanation = document.getElementById('aiExplanation');
+            aiExplanation.innerHTML = marked.parse(data.interaction.ai_explanation || 'No explanation available.');
+            
+            // Processing time
+            document.getElementById('processingTime').textContent = 
+                `Processed in ${data.processing_time_ms.toFixed(0)}ms`;
+            
+            // Scroll to results
+            resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+        
+        // Load history
+        async function loadHistory() {
+            try {
+                const response = await fetch(`${API_BASE}/api/history?limit=10`);
+                const data = await response.json();
+                
+                if (data.items && data.items.length > 0) {
+                    historyList.innerHTML = data.items.map(item => {
+                        const severityColors = {
+                            major: 'bg-red-100 text-red-700 border-red-200',
+                            moderate: 'bg-amber-100 text-amber-700 border-amber-200',
+                            minor: 'bg-green-100 text-green-700 border-green-200',
+                            none: 'bg-gray-100 text-gray-600 border-gray-200'
+                        };
+                        const colorClass = severityColors[item.severity] || severityColors.none;
+                        const date = new Date(item.checked_at).toLocaleString();
+                        
+                        return `
+                            <div class="flex items-center justify-between p-3 rounded-lg border ${colorClass} hover:shadow-sm transition-shadow cursor-pointer"
+                                 onclick="checkInteraction('${item.drug1}', '${item.drug2}')">
+                                <div class="flex items-center gap-3">
+                                    <span class="text-lg">${item.interaction_found ? (item.severity === 'major' ? '⚠️' : '⚡') : '✅'}</span>
+                                    <div>
+                                        <span class="font-medium">${item.drug1_normalized}</span>
+                                        <span class="text-gray-400 mx-1">+</span>
+                                        <span class="font-medium">${item.drug2_normalized}</span>
+                                    </div>
+                                </div>
+                                <div class="text-right">
+                                    <span class="text-xs font-medium uppercase">${item.severity}</span>
+                                    <p class="text-xs opacity-70">${date}</p>
+                                </div>
+                            </div>
+                        `;
+                    }).join('');
+                } else {
+                    historyList.innerHTML = `
+                        <div class="text-center py-8 text-gray-400">
+                            <svg class="w-12 h-12 mx-auto mb-2 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                            </svg>
+                            <p>No checks yet. Try checking a drug interaction above!</p>
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                console.error('Error loading history:', error);
+            }
+        }
+        
+        // Load health status
+        async function loadHealthStatus() {
+            try {
+                const response = await fetch(`${API_BASE}/health`);
+                const data = await response.json();
+                llmProviderSpan.textContent = `LLM: ${data.llm_provider}`;
+            } catch (error) {
+                llmProviderSpan.textContent = 'LLM: Offline';
+            }
+        }
+        
+        // Form submit handler
+        checkForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const drug1 = drug1Input.value.trim();
+            const drug2 = drug2Input.value.trim();
+            
+            if (drug1 && drug2) {
+                checkInteraction(drug1, drug2);
+            }
+        });
+        
+        // Refresh history button
+        refreshHistory.addEventListener('click', loadHistory);
+        
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            loadHealthStatus();
+            loadHistory();
+        });
+    </script>
+</body>
+</html>
