@@ -380,17 +380,19 @@
                     body: JSON.stringify({ drug1, drug2 })
                 });
                 
+                const data = await response.json();
+                
                 if (!response.ok) {
-                    throw new Error('Failed to check interaction');
+                    const detail = data.detail || data.error || 'Unknown server error';
+                    throw new Error(detail);
                 }
                 
-                const data = await response.json();
                 displayResult(data);
                 loadHistory(); // Refresh history
                 
             } catch (error) {
-                console.error('Error:', error);
-                alert('Error checking interaction. Please try again.');
+                console.error('Error checking interaction:', error);
+                showError(`Failed to check interaction: ${error.message}`);
             } finally {
                 // Reset button state
                 checkButton.disabled = false;
@@ -462,6 +464,11 @@
         async function loadHistory() {
             try {
                 const response = await fetch(`${API_BASE}/api/history?limit=10`);
+                
+                if (!response.ok) {
+                    throw new Error(`Server returned ${response.status}`);
+                }
+                
                 const data = await response.json();
                 
                 if (data.items && data.items.length > 0) {
@@ -505,6 +512,11 @@
                 }
             } catch (error) {
                 console.error('Error loading history:', error);
+                historyList.innerHTML = `
+                    <div class="text-center py-4 text-red-500">
+                        <p class="text-sm">Failed to load history. Is the server running?</p>
+                    </div>
+                `;
             }
         }
         
@@ -512,9 +524,13 @@
         async function loadHealthStatus() {
             try {
                 const response = await fetch(`${API_BASE}/health`);
+                if (!response.ok) {
+                    throw new Error(`Health check failed with status ${response.status}`);
+                }
                 const data = await response.json();
                 llmProviderSpan.textContent = `LLM: ${data.llm_provider}`;
             } catch (error) {
+                console.error('Health check failed:', error);
                 llmProviderSpan.textContent = 'LLM: Offline';
             }
         }
@@ -532,6 +548,27 @@
         
         // Refresh history button
         refreshHistory.addEventListener('click', loadHistory);
+        
+        // Show error message to user
+        function showError(message) {
+            resultsSection.classList.remove('hidden');
+            const resultCard = document.getElementById('resultCard');
+            const severityHeader = document.getElementById('severityHeader');
+            severityHeader.className = 'p-4 bg-red-600';
+            document.getElementById('severityIcon').textContent = '❌';
+            document.getElementById('resultTitle').textContent = 'Error';
+            document.getElementById('severityBadge').textContent = 'error';
+            document.getElementById('drugPair').textContent = '';
+            document.getElementById('drug1Name').textContent = '';
+            document.getElementById('drug1Normalized').textContent = '';
+            document.getElementById('drug2Name').textContent = '';
+            document.getElementById('drug2Normalized').textContent = '';
+            document.getElementById('fdaSection').classList.add('hidden');
+            document.getElementById('aiExplanation').innerHTML =
+                `<p class="text-red-700">${message}</p><p class="text-sm text-gray-500 mt-2">Please check the server is running and try again.</p>`;
+            document.getElementById('processingTime').textContent = '';
+            resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
         
         // Initialize
         document.addEventListener('DOMContentLoaded', () => {

@@ -40,8 +40,12 @@ async def lifespan(app: FastAPI):
     
     # Create database tables
     logger.info("Creating database tables...")
-    await create_tables()
-    logger.info("Database tables created successfully")
+    try:
+        await create_tables()
+        logger.info("Database tables created successfully")
+    except Exception as e:
+        logger.critical(f"Failed to create database tables: {e}", exc_info=True)
+        raise
     
     yield
     

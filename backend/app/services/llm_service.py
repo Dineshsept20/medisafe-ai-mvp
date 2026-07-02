@@ -6,8 +6,9 @@ Supports multiple providers: mock (default), ollama, groq, openai.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from abc import ABC, abstractmethod
+import httpx
 
 from app.config import settings
 
@@ -173,8 +174,6 @@ class OllamaLLMProvider(BaseLLMProvider):
         interaction_data: Dict[str, Any]
     ) -> str:
         """Generate explanation using local Ollama model."""
-        import httpx
-        
         severity = interaction_data.get("severity", "unknown")
         description = interaction_data.get("description", "No description available")
         
@@ -207,16 +206,23 @@ Format your response with emoji indicators and clear sections."""
                 
                 if response.status_code == 200:
                     data = response.json()
-                    return data.get("response", "Unable to generate explanation.")
+                    explanation = data.get("response")
+                    if not explanation:
+                        logger.warning("Ollama returned empty response, falling back to mock")
+                        mock = MockLLMProvider()
+                        return await mock.generate_explanation(drug1, drug2, interaction_data)
+                    return explanation
                 else:
-                    logger.error(f"Ollama API error: {response.status_code}")
-                    # Fallback to mock
+                    logger.warning(f"Ollama API returned status {response.status_code}: {response.text[:200]}, falling back to mock")
                     mock = MockLLMProvider()
                     return await mock.generate_explanation(drug1, drug2, interaction_data)
                     
+        except httpx.TimeoutException:
+            logger.warning(f"Ollama API timed out for {drug1} + {drug2}, falling back to mock")
+            mock = MockLLMProvider()
+            return await mock.generate_explanation(drug1, drug2, interaction_data)
         except Exception as e:
-            logger.error(f"Ollama error: {e}")
-            # Fallback to mock
+            logger.warning(f"Ollama error for {drug1} + {drug2}: {e}, falling back to mock")
             mock = MockLLMProvider()
             return await mock.generate_explanation(drug1, drug2, interaction_data)
 
@@ -244,8 +250,6 @@ class GroqLLMProvider(BaseLLMProvider):
             logger.warning("Groq API key not configured, falling back to mock")
             mock = MockLLMProvider()
             return await mock.generate_explanation(drug1, drug2, interaction_data)
-        
-        import httpx
         
         severity = interaction_data.get("severity", "unknown")
         description = interaction_data.get("description", "No description available")
@@ -286,14 +290,23 @@ Use emoji indicators for visual clarity and organize with clear sections."""
                 
                 if response.status_code == 200:
                     data = response.json()
-                    return data["choices"][0]["message"]["content"]
+                    try:
+                        return data["choices"][0]["message"]["content"]
+                    except (KeyError, IndexError, TypeError) as parse_err:
+                        logger.warning(f"Groq returned unexpected response structure: {parse_err}, falling back to mock")
+                        mock = MockLLMProvider()
+                        return await mock.generate_explanation(drug1, drug2, interaction_data)
                 else:
-                    logger.error(f"Groq API error: {response.status_code}")
+                    logger.warning(f"Groq API returned status {response.status_code}: {response.text[:200]}, falling back to mock")
                     mock = MockLLMProvider()
                     return await mock.generate_explanation(drug1, drug2, interaction_data)
                     
+        except httpx.TimeoutException:
+            logger.warning(f"Groq API timed out for {drug1} + {drug2}, falling back to mock")
+            mock = MockLLMProvider()
+            return await mock.generate_explanation(drug1, drug2, interaction_data)
         except Exception as e:
-            logger.error(f"Groq error: {e}")
+            logger.warning(f"Groq error for {drug1} + {drug2}: {e}, falling back to mock")
             mock = MockLLMProvider()
             return await mock.generate_explanation(drug1, drug2, interaction_data)
 
@@ -347,8 +360,10 @@ class LLMService:
                 drug1, drug2, interaction_data
             )
         except Exception as e:
-            logger.error(f"LLM generation error: {e}")
-            # Always fall back to mock for reliability
+            logger.warning(
+                f"LLM provider '{settings.llm_provider}' failed for {drug1} + {drug2}: {e}, "
+                f"falling back to mock"
+            )
             mock = MockLLMProvider()
             return await mock.generate_explanation(drug1, drug2, interaction_data)
 
