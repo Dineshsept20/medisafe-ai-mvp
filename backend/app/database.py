@@ -4,7 +4,6 @@ Database configuration for MediSafe AI MVP.
 Uses SQLAlchemy with async SQLite for database operations.
 """
 
-import os
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -24,10 +23,10 @@ if database_url.startswith("sqlite:///"):
     # Convert sqlite:/// to sqlite+aiosqlite:///
     database_url = database_url.replace("sqlite:///", "sqlite+aiosqlite:///")
 
-# Create async engine
+# Create async engine (never echo SQL to avoid leaking query details in logs)
 engine = create_async_engine(
     database_url,
-    echo=settings.debug,  # Log SQL queries in debug mode
+    echo=False,
 )
 
 # Create async session factory
