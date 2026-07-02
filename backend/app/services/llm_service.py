@@ -6,10 +6,12 @@ Supports multiple providers: mock (default), ollama, groq, openai.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from abc import ABC, abstractmethod
 
 from app.config import settings
+from app.services.shared.http_client import create_api_client, safe_api_call
+from app.services.shared.llm_utils import build_interaction_prompt, fallback_to_mock
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +67,6 @@ This combination has a HIGH risk of causing serious side effects. The interactio
 **Key concerns:**
 """
         
-        # Add specific concerns based on drug combination
         if "bleeding" in description.lower():
             base += "• **Increased bleeding risk**: This combination can thin your blood excessively, making bleeding harder to stop.\n"
             base += "• Watch for: unusual bruising, blood in urine/stool, prolonged bleeding from cuts, severe headaches.\n"
@@ -173,52 +174,27 @@ class OllamaLLMProvider(BaseLLMProvider):
         interaction_data: Dict[str, Any]
     ) -> str:
         """Generate explanation using local Ollama model."""
-        import httpx
-        
-        severity = interaction_data.get("severity", "unknown")
-        description = interaction_data.get("description", "No description available")
-        
-        prompt = f"""You are a helpful medical information assistant. Explain this drug interaction in simple, plain English that a patient can understand.
-
-Drug 1: {drug1}
-Drug 2: {drug2}
-Severity: {severity}
-Medical Description: {description}
-
-Please provide:
-1. A clear explanation of what happens when these drugs interact
-2. Why this matters for the patient's health
-3. What symptoms to watch for
-4. Recommended actions
-
-Keep the explanation friendly, non-alarming but appropriately serious based on severity, and avoid overly technical medical jargon.
-Format your response with emoji indicators and clear sections."""
+        prompt = build_interaction_prompt(drug1, drug2, interaction_data)
 
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                response = await client.post(
+            async with create_api_client(timeout=60.0) as client:
+                response = await safe_api_call(
+                    client, "POST",
                     f"{self.base_url}/api/generate",
-                    json={
-                        "model": self.model,
-                        "prompt": prompt,
-                        "stream": False
-                    }
+                    json={"model": self.model, "prompt": prompt, "stream": False},
+                    service_name="Ollama",
+                    context=f"{drug1}/{drug2}",
                 )
                 
-                if response.status_code == 200:
+                if response and response.status_code == 200:
                     data = response.json()
                     return data.get("response", "Unable to generate explanation.")
-                else:
-                    logger.error(f"Ollama API error: {response.status_code}")
-                    # Fallback to mock
-                    mock = MockLLMProvider()
-                    return await mock.generate_explanation(drug1, drug2, interaction_data)
+                
+                return await fallback_to_mock(drug1, drug2, interaction_data)
                     
         except Exception as e:
             logger.error(f"Ollama error: {e}")
-            # Fallback to mock
-            mock = MockLLMProvider()
-            return await mock.generate_explanation(drug1, drug2, interaction_data)
+            return await fallback_to_mock(drug1, drug2, interaction_data)
 
 
 class GroqLLMProvider(BaseLLMProvider):
@@ -242,60 +218,38 @@ class GroqLLMProvider(BaseLLMProvider):
         """Generate explanation using Groq API."""
         if not self.api_key:
             logger.warning("Groq API key not configured, falling back to mock")
-            mock = MockLLMProvider()
-            return await mock.generate_explanation(drug1, drug2, interaction_data)
+            return await fallback_to_mock(drug1, drug2, interaction_data)
         
-        import httpx
-        
-        severity = interaction_data.get("severity", "unknown")
-        description = interaction_data.get("description", "No description available")
-        
-        prompt = f"""You are a helpful medical information assistant. Explain this drug interaction in simple, plain English that a patient can understand.
-
-Drug 1: {drug1}
-Drug 2: {drug2}
-Severity: {severity}
-Medical Description: {description}
-
-Please provide:
-1. A clear explanation of what happens when these drugs interact
-2. Why this matters for the patient's health  
-3. What symptoms to watch for
-4. Recommended actions
-
-Keep the explanation friendly, non-alarming but appropriately serious based on severity, and avoid overly technical medical jargon.
-Use emoji indicators for visual clarity and organize with clear sections."""
+        prompt = build_interaction_prompt(drug1, drug2, interaction_data)
 
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
-                response = await client.post(
+            async with create_api_client(timeout=30.0) as client:
+                response = await safe_api_call(
+                    client, "POST",
                     "https://api.groq.com/openai/v1/chat/completions",
                     headers={
                         "Authorization": f"Bearer {self.api_key}",
-                        "Content-Type": "application/json"
+                        "Content-Type": "application/json",
                     },
                     json={
                         "model": self.model,
-                        "messages": [
-                            {"role": "user", "content": prompt}
-                        ],
+                        "messages": [{"role": "user", "content": prompt}],
                         "max_tokens": 1000,
-                        "temperature": 0.7
-                    }
+                        "temperature": 0.7,
+                    },
+                    service_name="Groq",
+                    context=f"{drug1}/{drug2}",
                 )
                 
-                if response.status_code == 200:
+                if response and response.status_code == 200:
                     data = response.json()
                     return data["choices"][0]["message"]["content"]
-                else:
-                    logger.error(f"Groq API error: {response.status_code}")
-                    mock = MockLLMProvider()
-                    return await mock.generate_explanation(drug1, drug2, interaction_data)
+                
+                return await fallback_to_mock(drug1, drug2, interaction_data)
                     
         except Exception as e:
             logger.error(f"Groq error: {e}")
-            mock = MockLLMProvider()
-            return await mock.generate_explanation(drug1, drug2, interaction_data)
+            return await fallback_to_mock(drug1, drug2, interaction_data)
 
 
 class LLMService:
@@ -348,9 +302,7 @@ class LLMService:
             )
         except Exception as e:
             logger.error(f"LLM generation error: {e}")
-            # Always fall back to mock for reliability
-            mock = MockLLMProvider()
-            return await mock.generate_explanation(drug1, drug2, interaction_data)
+            return await fallback_to_mock(drug1, drug2, interaction_data)
 
 
 # Singleton instance

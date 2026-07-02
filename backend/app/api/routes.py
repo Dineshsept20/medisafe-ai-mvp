@@ -28,6 +28,7 @@ from app.models.schemas import (
 from app.config import settings
 from app.services.drug_service import drug_service
 from app.services.llm_service import llm_service
+from app.services.shared.drug_data import get_common_drugs_for_search
 
 logger = logging.getLogger(__name__)
 
@@ -143,73 +144,7 @@ async def search_drugs(
     
     Returns matching drug suggestions for autocomplete.
     """
-    # Comprehensive drug database for autocomplete
-    common_drugs = [
-        {"name": "Acetaminophen", "generic": "Acetaminophen", "category": "Pain Relief"},
-        {"name": "Tylenol", "generic": "Acetaminophen", "category": "Pain Relief"},
-        {"name": "Ibuprofen", "generic": "Ibuprofen", "category": "Pain Relief/Anti-inflammatory"},
-        {"name": "Advil", "generic": "Ibuprofen", "category": "Pain Relief/Anti-inflammatory"},
-        {"name": "Motrin", "generic": "Ibuprofen", "category": "Pain Relief/Anti-inflammatory"},
-        {"name": "Aspirin", "generic": "Aspirin", "category": "Pain Relief/Blood Thinner"},
-        {"name": "Bayer", "generic": "Aspirin", "category": "Pain Relief/Blood Thinner"},
-        {"name": "Lisinopril", "generic": "Lisinopril", "category": "Blood Pressure (ACE Inhibitor)"},
-        {"name": "Zestril", "generic": "Lisinopril", "category": "Blood Pressure (ACE Inhibitor)"},
-        {"name": "Prinivil", "generic": "Lisinopril", "category": "Blood Pressure (ACE Inhibitor)"},
-        {"name": "Warfarin", "generic": "Warfarin", "category": "Blood Thinner"},
-        {"name": "Coumadin", "generic": "Warfarin", "category": "Blood Thinner"},
-        {"name": "Jantoven", "generic": "Warfarin", "category": "Blood Thinner"},
-        {"name": "Metformin", "generic": "Metformin", "category": "Diabetes"},
-        {"name": "Glucophage", "generic": "Metformin", "category": "Diabetes"},
-        {"name": "Atorvastatin", "generic": "Atorvastatin", "category": "Cholesterol (Statin)"},
-        {"name": "Lipitor", "generic": "Atorvastatin", "category": "Cholesterol (Statin)"},
-        {"name": "Simvastatin", "generic": "Simvastatin", "category": "Cholesterol (Statin)"},
-        {"name": "Zocor", "generic": "Simvastatin", "category": "Cholesterol (Statin)"},
-        {"name": "Rosuvastatin", "generic": "Rosuvastatin", "category": "Cholesterol (Statin)"},
-        {"name": "Crestor", "generic": "Rosuvastatin", "category": "Cholesterol (Statin)"},
-        {"name": "Omeprazole", "generic": "Omeprazole", "category": "Acid Reflux (PPI)"},
-        {"name": "Prilosec", "generic": "Omeprazole", "category": "Acid Reflux (PPI)"},
-        {"name": "Esomeprazole", "generic": "Esomeprazole", "category": "Acid Reflux (PPI)"},
-        {"name": "Nexium", "generic": "Esomeprazole", "category": "Acid Reflux (PPI)"},
-        {"name": "Amlodipine", "generic": "Amlodipine", "category": "Blood Pressure (Calcium Blocker)"},
-        {"name": "Norvasc", "generic": "Amlodipine", "category": "Blood Pressure (Calcium Blocker)"},
-        {"name": "Metoprolol", "generic": "Metoprolol", "category": "Blood Pressure/Heart (Beta Blocker)"},
-        {"name": "Lopressor", "generic": "Metoprolol", "category": "Blood Pressure/Heart (Beta Blocker)"},
-        {"name": "Losartan", "generic": "Losartan", "category": "Blood Pressure (ARB)"},
-        {"name": "Cozaar", "generic": "Losartan", "category": "Blood Pressure (ARB)"},
-        {"name": "Hydrochlorothiazide", "generic": "Hydrochlorothiazide", "category": "Diuretic"},
-        {"name": "HCTZ", "generic": "Hydrochlorothiazide", "category": "Diuretic"},
-        {"name": "Furosemide", "generic": "Furosemide", "category": "Diuretic"},
-        {"name": "Lasix", "generic": "Furosemide", "category": "Diuretic"},
-        {"name": "Clopidogrel", "generic": "Clopidogrel", "category": "Blood Thinner"},
-        {"name": "Plavix", "generic": "Clopidogrel", "category": "Blood Thinner"},
-        {"name": "Levothyroxine", "generic": "Levothyroxine", "category": "Thyroid"},
-        {"name": "Synthroid", "generic": "Levothyroxine", "category": "Thyroid"},
-        {"name": "Gabapentin", "generic": "Gabapentin", "category": "Nerve Pain/Seizures"},
-        {"name": "Neurontin", "generic": "Gabapentin", "category": "Nerve Pain/Seizures"},
-        {"name": "Alprazolam", "generic": "Alprazolam", "category": "Anxiety"},
-        {"name": "Xanax", "generic": "Alprazolam", "category": "Anxiety"},
-        {"name": "Diazepam", "generic": "Diazepam", "category": "Anxiety/Muscle Relaxant"},
-        {"name": "Valium", "generic": "Diazepam", "category": "Anxiety/Muscle Relaxant"},
-        {"name": "Zolpidem", "generic": "Zolpidem", "category": "Sleep Aid"},
-        {"name": "Ambien", "generic": "Zolpidem", "category": "Sleep Aid"},
-        {"name": "Fluoxetine", "generic": "Fluoxetine", "category": "Antidepressant (SSRI)"},
-        {"name": "Prozac", "generic": "Fluoxetine", "category": "Antidepressant (SSRI)"},
-        {"name": "Sertraline", "generic": "Sertraline", "category": "Antidepressant (SSRI)"},
-        {"name": "Zoloft", "generic": "Sertraline", "category": "Antidepressant (SSRI)"},
-        {"name": "Escitalopram", "generic": "Escitalopram", "category": "Antidepressant (SSRI)"},
-        {"name": "Lexapro", "generic": "Escitalopram", "category": "Antidepressant (SSRI)"},
-        {"name": "Prednisone", "generic": "Prednisone", "category": "Steroid"},
-        {"name": "Albuterol", "generic": "Albuterol", "category": "Asthma/COPD"},
-        {"name": "Ventolin", "generic": "Albuterol", "category": "Asthma/COPD"},
-        {"name": "Montelukast", "generic": "Montelukast", "category": "Asthma/Allergies"},
-        {"name": "Singulair", "generic": "Montelukast", "category": "Asthma/Allergies"},
-        {"name": "Cetirizine", "generic": "Cetirizine", "category": "Allergy"},
-        {"name": "Zyrtec", "generic": "Cetirizine", "category": "Allergy"},
-        {"name": "Loratadine", "generic": "Loratadine", "category": "Allergy"},
-        {"name": "Claritin", "generic": "Loratadine", "category": "Allergy"},
-        {"name": "Diphenhydramine", "generic": "Diphenhydramine", "category": "Allergy/Sleep"},
-        {"name": "Benadryl", "generic": "Diphenhydramine", "category": "Allergy/Sleep"},
-    ]
+    common_drugs = get_common_drugs_for_search()
     
     # Filter by query (case-insensitive)
     query_lower = q.lower()

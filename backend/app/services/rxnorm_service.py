@@ -7,9 +7,15 @@ and drug information lookup using the RxNorm API.
 
 import logging
 from typing import Optional, Dict, Any, List
-import httpx
 
 from app.config import settings
+from app.services.shared.drug_data import (
+    BRAND_TO_GENERIC,
+    SPELLING_CORRECTIONS,
+    correct_spelling,
+    local_normalize,
+)
+from app.services.shared.http_client import create_api_client, safe_api_call
 
 logger = logging.getLogger(__name__)
 
@@ -24,221 +30,9 @@ class RxNormService:
     All APIs are free with no authentication required.
     """
     
-    # Expanded brand name to generic name mappings
-    BRAND_TO_GENERIC = {
-        # Pain Relief / NSAIDs
-        "advil": "ibuprofen",
-        "motrin": "ibuprofen",
-        "aleve": "naproxen",
-        "naprosyn": "naproxen",
-        "tylenol": "acetaminophen",
-        "aspirin": "aspirin",
-        "bayer": "aspirin",
-        "excedrin": "acetaminophen",
-        "celebrex": "celecoxib",
-        
-        # Blood Pressure - ACE Inhibitors
-        "zestril": "lisinopril",
-        "prinivil": "lisinopril",
-        "altace": "ramipril",
-        "vasotec": "enalapril",
-        "lotensin": "benazepril",
-        "accupril": "quinapril",
-        
-        # Blood Pressure - ARBs
-        "cozaar": "losartan",
-        "diovan": "valsartan",
-        "benicar": "olmesartan",
-        "atacand": "candesartan",
-        "avapro": "irbesartan",
-        
-        # Blood Pressure - Beta Blockers
-        "lopressor": "metoprolol",
-        "toprol": "metoprolol",
-        "tenormin": "atenolol",
-        "coreg": "carvedilol",
-        "inderal": "propranolol",
-        
-        # Blood Pressure - Calcium Channel Blockers
-        "norvasc": "amlodipine",
-        "cardizem": "diltiazem",
-        "procardia": "nifedipine",
-        "calan": "verapamil",
-        
-        # Blood Thinners
-        "coumadin": "warfarin",
-        "jantoven": "warfarin",
-        "plavix": "clopidogrel",
-        "eliquis": "apixaban",
-        "xarelto": "rivaroxaban",
-        "pradaxa": "dabigatran",
-        
-        # Cholesterol - Statins
-        "lipitor": "atorvastatin",
-        "zocor": "simvastatin",
-        "crestor": "rosuvastatin",
-        "pravachol": "pravastatin",
-        "lescol": "fluvastatin",
-        "livalo": "pitavastatin",
-        
-        # Diabetes
-        "glucophage": "metformin",
-        "januvia": "sitagliptin",
-        "jardiance": "empagliflozin",
-        "farxiga": "dapagliflozin",
-        "trulicity": "dulaglutide",
-        "ozempic": "semaglutide",
-        "victoza": "liraglutide",
-        
-        # Acid Reflux / GERD
-        "prilosec": "omeprazole",
-        "nexium": "esomeprazole",
-        "prevacid": "lansoprazole",
-        "protonix": "pantoprazole",
-        "aciphex": "rabeprazole",
-        "pepcid": "famotidine",
-        "zantac": "ranitidine",
-        
-        # Thyroid
-        "synthroid": "levothyroxine",
-        "levoxyl": "levothyroxine",
-        "armour thyroid": "thyroid",
-        
-        # Diuretics
-        "lasix": "furosemide",
-        "bumex": "bumetanide",
-        "demadex": "torsemide",
-        "aldactone": "spironolactone",
-        
-        # Anxiety / Sleep
-        "xanax": "alprazolam",
-        "valium": "diazepam",
-        "ativan": "lorazepam",
-        "klonopin": "clonazepam",
-        "ambien": "zolpidem",
-        "lunesta": "eszopiclone",
-        "restoril": "temazepam",
-        
-        # Antidepressants - SSRIs
-        "prozac": "fluoxetine",
-        "zoloft": "sertraline",
-        "lexapro": "escitalopram",
-        "celexa": "citalopram",
-        "paxil": "paroxetine",
-        
-        # Antidepressants - SNRIs
-        "effexor": "venlafaxine",
-        "cymbalta": "duloxetine",
-        "pristiq": "desvenlafaxine",
-        
-        # Antidepressants - Other
-        "wellbutrin": "bupropion",
-        "remeron": "mirtazapine",
-        "trazodone": "trazodone",
-        
-        # Antibiotics
-        "amoxil": "amoxicillin",
-        "augmentin": "amoxicillin-clavulanate",
-        "zithromax": "azithromycin",
-        "cipro": "ciprofloxacin",
-        "levaquin": "levofloxacin",
-        "keflex": "cephalexin",
-        "bactrim": "sulfamethoxazole-trimethoprim",
-        
-        # Steroids
-        "prednisone": "prednisone",
-        "medrol": "methylprednisolone",
-        "decadron": "dexamethasone",
-        
-        # Allergy
-        "zyrtec": "cetirizine",
-        "claritin": "loratadine",
-        "allegra": "fexofenadine",
-        "benadryl": "diphenhydramine",
-        "flonase": "fluticasone",
-        "nasonex": "mometasone",
-        "singulair": "montelukast",
-        
-        # Asthma / COPD
-        "ventolin": "albuterol",
-        "proventil": "albuterol",
-        "advair": "fluticasone-salmeterol",
-        "symbicort": "budesonide-formoterol",
-        "spiriva": "tiotropium",
-        
-        # Pain - Opioids
-        "vicodin": "hydrocodone-acetaminophen",
-        "norco": "hydrocodone-acetaminophen",
-        "percocet": "oxycodone-acetaminophen",
-        "oxycontin": "oxycodone",
-        "morphine": "morphine",
-        "dilaudid": "hydromorphone",
-        "ultram": "tramadol",
-        
-        # Nerve Pain / Seizures
-        "neurontin": "gabapentin",
-        "lyrica": "pregabalin",
-        "topamax": "topiramate",
-        "lamictal": "lamotrigine",
-        "keppra": "levetiracetam",
-        
-        # Muscle Relaxants
-        "flexeril": "cyclobenzaprine",
-        "robaxin": "methocarbamol",
-        "soma": "carisoprodol",
-        
-        # ED Medications
-        "viagra": "sildenafil",
-        "cialis": "tadalafil",
-        "levitra": "vardenafil",
-        
-        # Other Common
-        "viagra": "sildenafil",
-        "humira": "adalimumab",
-        "enbrel": "etanercept",
-        "remicade": "infliximab",
-    }
-    
-    # Common misspellings and typos
-    SPELLING_CORRECTIONS = {
-        "advile": "advil",
-        "adivl": "advil",
-        "tylenole": "tylenol",
-        "tylanol": "tylenol",
-        "ibuprofin": "ibuprofen",
-        "ibuprophen": "ibuprofen",
-        "acetominophen": "acetaminophen",
-        "acetomenophen": "acetaminophen",
-        "asprin": "aspirin",
-        "aspirn": "aspirin",
-        "lisinpril": "lisinopril",
-        "lisinoprol": "lisinopril",
-        "warfrin": "warfarin",
-        "warferin": "warfarin",
-        "metforman": "metformin",
-        "metformine": "metformin",
-        "atorvastain": "atorvastatin",
-        "simvastain": "simvastatin",
-        "omeprazol": "omeprazole",
-        "amoxicilin": "amoxicillin",
-        "amoxacillin": "amoxicillin",
-        "azithromicin": "azithromycin",
-        "ciprofoxacin": "ciprofloxacin",
-        "gabapentine": "gabapentin",
-        "pregabaline": "pregabalin",
-        "sertaline": "sertraline",
-        "fluoxatine": "fluoxetine",
-        "escitalopram": "escitalopram",
-        "clopidogral": "clopidogrel",
-        "levothyroxin": "levothyroxine",
-        "amlodapine": "amlodipine",
-        "losartain": "losartan",
-        "metoprolal": "metoprolol",
-        "prednezone": "prednisone",
-        "predinsone": "prednisone",
-        "albuterol": "albuterol",
-        "albuteral": "albuterol",
-    }
+    # Reference the shared data (kept as class attrs for backward compatibility)
+    BRAND_TO_GENERIC = BRAND_TO_GENERIC
+    SPELLING_CORRECTIONS = SPELLING_CORRECTIONS
     
     def __init__(self):
         self.timeout = settings.external_api_timeout
@@ -246,46 +40,14 @@ class RxNormService:
     
     def _correct_spelling(self, drug_name: str) -> str:
         """Correct common misspellings."""
-        drug_lower = drug_name.lower().strip()
-        return self.SPELLING_CORRECTIONS.get(drug_lower, drug_lower)
+        return correct_spelling(drug_name)
     
     def _local_normalize(self, drug_name: str) -> Optional[Dict[str, Any]]:
         """
         Attempt local normalization using brand-to-generic mapping.
         Returns None if not found locally.
         """
-        drug_lower = drug_name.lower().strip()
-        
-        # Try spelling correction first
-        corrected = self._correct_spelling(drug_lower)
-        was_corrected = corrected != drug_lower
-        
-        # Check brand to generic mapping
-        if corrected in self.BRAND_TO_GENERIC:
-            return {
-                "original": drug_name,
-                "normalized": self.BRAND_TO_GENERIC[corrected],
-                "corrected_from": drug_lower if was_corrected else None,
-                "confidence": 1.0 if not was_corrected else 0.9,
-                "found": True,
-                "source": "local_mapping",
-                "is_brand_name": True
-            }
-        
-        # Check if it's already a generic name in our database
-        generic_names = set(self.BRAND_TO_GENERIC.values())
-        if corrected in generic_names:
-            return {
-                "original": drug_name,
-                "normalized": corrected,
-                "corrected_from": drug_lower if was_corrected else None,
-                "confidence": 1.0 if not was_corrected else 0.9,
-                "found": True,
-                "source": "local_mapping",
-                "is_brand_name": False
-            }
-        
-        return None
+        return local_normalize(drug_name)
     
     async def get_rxcui(self, drug_name: str) -> Optional[str]:
         """
@@ -297,36 +59,38 @@ class RxNormService:
         Returns:
             RxCUI string or None if not found
         """
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                # Try exact match first
-                response = await client.get(
-                    f"{self.base_url}/rxcui.json",
-                    params={"name": drug_name, "search": 1}
-                )
+        async with create_api_client(timeout=self.timeout) as client:
+            # Try exact match first
+            response = await safe_api_call(
+                client, "GET",
+                f"{self.base_url}/rxcui.json",
+                params={"name": drug_name, "search": 1},
+                service_name="RxNorm",
+                context=f"get_rxcui({drug_name})",
+            )
+            
+            if response and response.status_code == 200:
+                data = response.json()
+                id_group = data.get("idGroup", {})
+                rxnorm_id = id_group.get("rxnormId")
                 
-                if response.status_code == 200:
-                    data = response.json()
-                    id_group = data.get("idGroup", {})
-                    rxnorm_id = id_group.get("rxnormId")
-                    
-                    if rxnorm_id:
-                        return rxnorm_id[0] if isinstance(rxnorm_id, list) else rxnorm_id
-                
-                # Try approximate match
-                response = await client.get(
-                    f"{self.base_url}/approximateTerm.json",
-                    params={"term": drug_name, "maxEntries": 1}
-                )
-                
-                if response.status_code == 200:
-                    data = response.json()
-                    candidates = data.get("approximateGroup", {}).get("candidate", [])
-                    if candidates:
-                        return candidates[0].get("rxcui")
-                        
-        except Exception as e:
-            logger.debug(f"Error getting RxCUI for {drug_name}: {e}")
+                if rxnorm_id:
+                    return rxnorm_id[0] if isinstance(rxnorm_id, list) else rxnorm_id
+            
+            # Try approximate match
+            response = await safe_api_call(
+                client, "GET",
+                f"{self.base_url}/approximateTerm.json",
+                params={"term": drug_name, "maxEntries": 1},
+                service_name="RxNorm",
+                context=f"approximate_rxcui({drug_name})",
+            )
+            
+            if response and response.status_code == 200:
+                data = response.json()
+                candidates = data.get("approximateGroup", {}).get("candidate", [])
+                if candidates:
+                    return candidates[0].get("rxcui")
         
         return None
     
@@ -340,25 +104,23 @@ class RxNormService:
         Returns:
             Dict with drug name, type, and related info
         """
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                # Get properties
-                response = await client.get(
-                    f"{self.base_url}/rxcui/{rxcui}/properties.json"
-                )
-                
-                if response.status_code == 200:
-                    data = response.json()
-                    props = data.get("properties", {})
-                    return {
-                        "rxcui": rxcui,
-                        "name": props.get("name"),
-                        "synonym": props.get("synonym"),
-                        "tty": props.get("tty"),  # Term type
-                    }
-                    
-        except Exception as e:
-            logger.debug(f"Error getting drug info for RxCUI {rxcui}: {e}")
+        async with create_api_client(timeout=self.timeout) as client:
+            response = await safe_api_call(
+                client, "GET",
+                f"{self.base_url}/rxcui/{rxcui}/properties.json",
+                service_name="RxNorm",
+                context=f"drug_info({rxcui})",
+            )
+            
+            if response and response.status_code == 200:
+                data = response.json()
+                props = data.get("properties", {})
+                return {
+                    "rxcui": rxcui,
+                    "name": props.get("name"),
+                    "synonym": props.get("synonym"),
+                    "tty": props.get("tty"),
+                }
         
         return None
     
@@ -372,26 +134,24 @@ class RxNormService:
         Returns:
             Generic drug name or None
         """
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                # Get related ingredients
-                response = await client.get(
-                    f"{self.base_url}/rxcui/{rxcui}/related.json",
-                    params={"tty": "IN"}  # IN = Ingredient
-                )
+        async with create_api_client(timeout=self.timeout) as client:
+            response = await safe_api_call(
+                client, "GET",
+                f"{self.base_url}/rxcui/{rxcui}/related.json",
+                params={"tty": "IN"},
+                service_name="RxNorm",
+                context=f"generic_name({rxcui})",
+            )
+            
+            if response and response.status_code == 200:
+                data = response.json()
+                related_group = data.get("relatedGroup", {})
+                concept_groups = related_group.get("conceptGroup", [])
                 
-                if response.status_code == 200:
-                    data = response.json()
-                    related_group = data.get("relatedGroup", {})
-                    concept_groups = related_group.get("conceptGroup", [])
-                    
-                    for group in concept_groups:
-                        concepts = group.get("conceptProperties", [])
-                        if concepts:
-                            return concepts[0].get("name", "").lower()
-                            
-        except Exception as e:
-            logger.debug(f"Error getting generic name for RxCUI {rxcui}: {e}")
+                for group in concept_groups:
+                    concepts = group.get("conceptProperties", [])
+                    if concepts:
+                        return concepts[0].get("name", "").lower()
         
         return None
     
@@ -408,28 +168,27 @@ class RxNormService:
         """
         suggestions = []
         
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/spellingsuggestions.json",
-                    params={"name": drug_name}
-                )
+        async with create_api_client(timeout=self.timeout) as client:
+            response = await safe_api_call(
+                client, "GET",
+                f"{self.base_url}/spellingsuggestions.json",
+                params={"name": drug_name},
+                service_name="RxNorm",
+                context=f"spelling({drug_name})",
+            )
+            
+            if response and response.status_code == 200:
+                data = response.json()
+                suggestion_group = data.get("suggestionGroup", {})
+                suggestion_list = suggestion_group.get("suggestionList", {})
+                names = suggestion_list.get("suggestion", [])
                 
-                if response.status_code == 200:
-                    data = response.json()
-                    suggestion_group = data.get("suggestionGroup", {})
-                    suggestion_list = suggestion_group.get("suggestionList", {})
-                    names = suggestion_list.get("suggestion", [])
-                    
-                    for i, name in enumerate(names[:max_results]):
-                        suggestions.append({
-                            "name": name,
-                            "rank": i + 1,
-                            "source": "rxnorm_spelling"
-                        })
-                        
-        except Exception as e:
-            logger.debug(f"Error getting spelling suggestions for {drug_name}: {e}")
+                for i, name in enumerate(names[:max_results]):
+                    suggestions.append({
+                        "name": name,
+                        "rank": i + 1,
+                        "source": "rxnorm_spelling"
+                    })
         
         return suggestions
     
@@ -446,28 +205,27 @@ class RxNormService:
         """
         matches = []
         
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(
-                    f"{self.base_url}/approximateTerm.json",
-                    params={"term": drug_name, "maxEntries": max_results}
-                )
+        async with create_api_client(timeout=self.timeout) as client:
+            response = await safe_api_call(
+                client, "GET",
+                f"{self.base_url}/approximateTerm.json",
+                params={"term": drug_name, "maxEntries": max_results},
+                service_name="RxNorm",
+                context=f"approximate({drug_name})",
+            )
+            
+            if response and response.status_code == 200:
+                data = response.json()
+                candidates = data.get("approximateGroup", {}).get("candidate", [])
                 
-                if response.status_code == 200:
-                    data = response.json()
-                    candidates = data.get("approximateGroup", {}).get("candidate", [])
-                    
-                    for candidate in candidates:
-                        matches.append({
-                            "name": candidate.get("name"),
-                            "rxcui": candidate.get("rxcui"),
-                            "score": candidate.get("score"),
-                            "rank": candidate.get("rank"),
-                            "source": "rxnorm_approximate"
-                        })
-                        
-        except Exception as e:
-            logger.debug(f"Error getting approximate matches for {drug_name}: {e}")
+                for candidate in candidates:
+                    matches.append({
+                        "name": candidate.get("name"),
+                        "rxcui": candidate.get("rxcui"),
+                        "score": candidate.get("score"),
+                        "rank": candidate.get("rank"),
+                        "source": "rxnorm_approximate"
+                    })
         
         return matches
     
@@ -515,7 +273,6 @@ class RxNormService:
             rxcui = await self.get_rxcui(original)
             
             if rxcui:
-                # Get generic name
                 generic = await self.get_generic_name(rxcui)
                 
                 if generic:
@@ -528,7 +285,6 @@ class RxNormService:
                         "rxcui": rxcui
                     }
                 
-                # If no generic found, get the drug info
                 info = await self.get_drug_info(rxcui)
                 if info and info.get("name"):
                     return {
@@ -543,7 +299,6 @@ class RxNormService:
             # Step 3: Try spelling suggestions
             suggestions = await self.get_spelling_suggestions(original)
             if suggestions:
-                # Try to normalize the first suggestion
                 first_suggestion = suggestions[0]["name"]
                 suggested_rxcui = await self.get_rxcui(first_suggestion)
                 
@@ -620,7 +375,6 @@ class RxNormService:
         try:
             matches = await self.get_approximate_matches(query, max_results=limit)
             for match in matches:
-                # Avoid duplicates
                 name_lower = match["name"].lower() if match.get("name") else ""
                 if not any(r.get("name", "").lower() == name_lower for r in results):
                     results.append({
