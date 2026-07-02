@@ -7,9 +7,10 @@ and RxNorm API for drug name normalization.
 
 import logging
 from typing import Optional, Dict, Any, List
-import httpx
 
 from app.config import settings
+from app.services.shared.drug_data import BRAND_TO_GENERIC
+from app.services.shared.http_client import create_api_client, safe_api_call
 
 logger = logging.getLogger(__name__)
 
@@ -23,36 +24,8 @@ class DrugInteractionService:
     - RxNorm: https://rxnav.nlm.nih.gov/REST/
     """
     
-    # Common brand name to generic name mappings (fallback)
-    BRAND_TO_GENERIC = {
-        "advil": "ibuprofen",
-        "motrin": "ibuprofen",
-        "tylenol": "acetaminophen",
-        "aspirin": "aspirin",
-        "bayer": "aspirin",
-        "zestril": "lisinopril",
-        "prinivil": "lisinopril",
-        "coumadin": "warfarin",
-        "jantoven": "warfarin",
-        "lipitor": "atorvastatin",
-        "prilosec": "omeprazole",
-        "nexium": "esomeprazole",
-        "norvasc": "amlodipine",
-        "glucophage": "metformin",
-        "zocor": "simvastatin",
-        "crestor": "rosuvastatin",
-        "plavix": "clopidogrel",
-        "synthroid": "levothyroxine",
-        "lasix": "furosemide",
-        "xanax": "alprazolam",
-        "valium": "diazepam",
-        "ambien": "zolpidem",
-        "viagra": "sildenafil",
-        "cialis": "tadalafil",
-        "prozac": "fluoxetine",
-        "zoloft": "sertraline",
-        "lexapro": "escitalopram",
-    }
+    # Use the shared canonical mapping
+    BRAND_TO_GENERIC = BRAND_TO_GENERIC
     
     def __init__(self):
         self.timeout = settings.external_api_timeout
@@ -86,66 +59,64 @@ class DrugInteractionService:
             }
         
         # Try RxNorm API
-        try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                # First, get RxCUI for the drug name
-                response = await client.get(
-                    f"{self.rxnorm_base_url}/rxcui.json",
-                    params={"name": drug_name, "search": 1}
-                )
+        async with create_api_client(timeout=self.timeout) as client:
+            # First, get RxCUI for the drug name
+            response = await safe_api_call(
+                client, "GET",
+                f"{self.rxnorm_base_url}/rxcui.json",
+                params={"name": drug_name, "search": 1},
+                service_name="RxNorm",
+                context=f"normalize {drug_name}",
+            )
+            
+            if response and response.status_code == 200:
+                data = response.json()
+                id_group = data.get("idGroup", {})
+                rxnorm_id = id_group.get("rxnormId")
                 
-                if response.status_code == 200:
-                    data = response.json()
+                if rxnorm_id:
+                    rxcui = rxnorm_id[0] if isinstance(rxnorm_id, list) else rxnorm_id
                     
-                    # Check if we got results
-                    id_group = data.get("idGroup", {})
-                    rxnorm_id = id_group.get("rxnormId")
+                    # Get related generic names
+                    related_response = await safe_api_call(
+                        client, "GET",
+                        f"{self.rxnorm_base_url}/rxcui/{rxcui}/related.json",
+                        params={"tty": "IN"},
+                        service_name="RxNorm",
+                        context=f"related for {drug_name}",
+                    )
                     
-                    if rxnorm_id:
-                        # Get the normalized name using the RxCUI
-                        rxcui = rxnorm_id[0] if isinstance(rxnorm_id, list) else rxnorm_id
+                    if related_response and related_response.status_code == 200:
+                        related_data = related_response.json()
+                        related_group = related_data.get("relatedGroup", {})
+                        concept_groups = related_group.get("conceptGroup", [])
                         
-                        # Get related generic names
-                        related_response = await client.get(
-                            f"{self.rxnorm_base_url}/rxcui/{rxcui}/related.json",
-                            params={"tty": "IN"}  # IN = Ingredient (generic)
-                        )
-                        
-                        if related_response.status_code == 200:
-                            related_data = related_response.json()
-                            related_group = related_data.get("relatedGroup", {})
-                            concept_groups = related_group.get("conceptGroup", [])
-                            
-                            for group in concept_groups:
-                                concepts = group.get("conceptProperties", [])
-                                if concepts:
-                                    normalized_name = concepts[0].get("name", "").lower()
-                                    return {
-                                        "original": original,
-                                        "normalized": normalized_name,
-                                        "confidence": 0.9,
-                                        "found": True,
-                                        "source": "rxnorm",
-                                        "rxcui": rxcui
-                                    }
-                        
-                        # If no related generic found, use the original RxNorm name
-                        name = id_group.get("name", drug_name)
-                        return {
-                            "original": original,
-                            "normalized": name.lower(),
-                            "confidence": 0.8,
-                            "found": True,
-                            "source": "rxnorm",
-                            "rxcui": rxcui
-                        }
-                
+                        for group in concept_groups:
+                            concepts = group.get("conceptProperties", [])
+                            if concepts:
+                                normalized_name = concepts[0].get("name", "").lower()
+                                return {
+                                    "original": original,
+                                    "normalized": normalized_name,
+                                    "confidence": 0.9,
+                                    "found": True,
+                                    "source": "rxnorm",
+                                    "rxcui": rxcui
+                                }
+                    
+                    # If no related generic found, use the original RxNorm name
+                    name = id_group.get("name", drug_name)
+                    return {
+                        "original": original,
+                        "normalized": name.lower(),
+                        "confidence": 0.8,
+                        "found": True,
+                        "source": "rxnorm",
+                        "rxcui": rxcui
+                    }
+            
+            if response is not None:
                 logger.warning(f"Drug not found in RxNorm: {drug_name}")
-                
-        except httpx.TimeoutException:
-            logger.error(f"RxNorm API timeout for drug: {drug_name}")
-        except Exception as e:
-            logger.error(f"RxNorm API error for drug {drug_name}: {e}")
         
         # Fallback: return original name (lowercase)
         return {
@@ -174,8 +145,7 @@ class DrugInteractionService:
             Dict with interaction found, severity, description, and source
         """
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                # Search for drug1's label and look for drug2 in interactions
+            async with create_api_client(timeout=self.timeout) as client:
                 interactions_found = []
                 
                 # Search drug1's label for mentions of drug2
@@ -189,7 +159,6 @@ class DrugInteractionService:
                     interactions_found.append(result2)
                 
                 if interactions_found:
-                    # Combine and deduplicate findings
                     combined = self._combine_interactions(interactions_found)
                     return {
                         "found": True,
@@ -200,7 +169,6 @@ class DrugInteractionService:
                         "drug2": drug2
                     }
                 
-                # No interaction found in FDA database
                 return {
                     "found": False,
                     "severity": "none",
@@ -210,108 +178,86 @@ class DrugInteractionService:
                     "drug2": drug2
                 }
                 
-        except httpx.TimeoutException:
-            logger.error(f"FDA API timeout for drugs: {drug1}, {drug2}")
-            return self._get_fallback_interaction(drug1, drug2)
         except Exception as e:
             logger.error(f"FDA API error: {e}")
             return self._get_fallback_interaction(drug1, drug2)
     
     async def _search_drug_label(
         self, 
-        client: httpx.AsyncClient, 
+        client, 
         primary_drug: str, 
         search_drug: str
     ) -> Optional[Dict[str, Any]]:
-        """
-        Search a drug's FDA label for mentions of another drug.
-        """
-        try:
-            # Search FDA drug labels for the primary drug
-            # and look in drug_interactions field for the search drug
-            search_query = f'openfda.generic_name:"{primary_drug}" AND drug_interactions:"{search_drug}"'
-            
-            response = await client.get(
-                f"{self.fda_base_url}/label.json",
-                params={
-                    "search": search_query,
-                    "limit": 1
-                }
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                results = data.get("results", [])
-                
-                if results:
-                    label = results[0]
-                    interactions_text = label.get("drug_interactions", [""])[0]
-                    
-                    if interactions_text and search_drug.lower() in interactions_text.lower():
-                        severity = self._extract_severity(interactions_text, search_drug)
-                        return {
-                            "description": self._extract_relevant_text(interactions_text, search_drug),
-                            "severity": severity,
-                            "source_drug": primary_drug
-                        }
-            
-            # Try alternative search with brand name field
-            alt_query = f'openfda.brand_name:"{primary_drug}" AND drug_interactions:"{search_drug}"'
-            
-            response = await client.get(
-                f"{self.fda_base_url}/label.json",
-                params={
-                    "search": alt_query,
-                    "limit": 1
-                }
-            )
-            
-            if response.status_code == 200:
-                data = response.json()
-                results = data.get("results", [])
-                
-                if results:
-                    label = results[0]
-                    interactions_text = label.get("drug_interactions", [""])[0]
-                    
-                    if interactions_text and search_drug.lower() in interactions_text.lower():
-                        severity = self._extract_severity(interactions_text, search_drug)
-                        return {
-                            "description": self._extract_relevant_text(interactions_text, search_drug),
-                            "severity": severity,
-                            "source_drug": primary_drug
-                        }
-                        
-        except Exception as e:
-            logger.debug(f"Label search failed for {primary_drug}/{search_drug}: {e}")
-        
+        """Search a drug's FDA label for mentions of another drug."""
+        # Search by generic name
+        result = await self._query_fda_label(
+            client, primary_drug, search_drug,
+            field="openfda.generic_name"
+        )
+        if result:
+            return result
+
+        # Try alternative search with brand name field
+        return await self._query_fda_label(
+            client, primary_drug, search_drug,
+            field="openfda.brand_name"
+        )
+
+    async def _query_fda_label(
+        self,
+        client,
+        primary_drug: str,
+        search_drug: str,
+        field: str,
+    ) -> Optional[Dict[str, Any]]:
+        """Query FDA label API with a specific field."""
+        search_query = f'{field}:"{primary_drug}" AND drug_interactions:"{search_drug}"'
+
+        response = await safe_api_call(
+            client, "GET",
+            f"{self.fda_base_url}/label.json",
+            params={"search": search_query, "limit": 1},
+            service_name="FDA",
+            context=f"{primary_drug}/{search_drug}",
+        )
+
+        if response and response.status_code == 200:
+            data = response.json()
+            results = data.get("results", [])
+
+            if results:
+                label = results[0]
+                interactions_text = label.get("drug_interactions", [""])[0]
+
+                if interactions_text and search_drug.lower() in interactions_text.lower():
+                    severity = self._extract_severity(interactions_text, search_drug)
+                    return {
+                        "description": self._extract_relevant_text(interactions_text, search_drug),
+                        "severity": severity,
+                        "source_drug": primary_drug
+                    }
+
         return None
     
     def _extract_severity(self, text: str, drug_name: str) -> str:
-        """
-        Extract severity level from interaction text.
-        """
+        """Extract severity level from interaction text."""
         text_lower = text.lower()
         
-        # Keywords indicating major severity
         major_keywords = [
             "contraindicated", "do not use", "avoid", "serious", 
             "life-threatening", "fatal", "death", "bleeding risk",
             "significant", "dangerous"
         ]
         
-        # Keywords indicating moderate severity
         moderate_keywords = [
             "caution", "monitor", "may increase", "may decrease",
             "reduce", "careful", "adjust dose", "clinical significance"
         ]
         
-        # Check for major severity indicators
         for keyword in major_keywords:
             if keyword in text_lower:
                 return "major"
         
-        # Check for moderate severity indicators
         for keyword in moderate_keywords:
             if keyword in text_lower:
                 return "moderate"
@@ -319,29 +265,23 @@ class DrugInteractionService:
         return "minor"
     
     def _extract_relevant_text(self, full_text: str, drug_name: str, max_length: int = 500) -> str:
-        """
-        Extract the most relevant portion of interaction text mentioning the drug.
-        """
+        """Extract the most relevant portion of interaction text mentioning the drug."""
         if not full_text:
             return ""
         
         drug_lower = drug_name.lower()
         text_lower = full_text.lower()
         
-        # Find the position of the drug mention
         pos = text_lower.find(drug_lower)
         
         if pos == -1:
-            # Drug not found, return beginning of text
             return full_text[:max_length] + "..." if len(full_text) > max_length else full_text
         
-        # Extract context around the drug mention
         start = max(0, pos - 200)
         end = min(len(full_text), pos + 300)
         
         extracted = full_text[start:end]
         
-        # Clean up - try to start/end at sentence boundaries
         if start > 0:
             first_period = extracted.find(". ")
             if first_period > 0 and first_period < 50:
@@ -355,13 +295,10 @@ class DrugInteractionService:
         return extracted.strip()
     
     def _combine_interactions(self, interactions: List[Dict]) -> Dict[str, Any]:
-        """
-        Combine multiple interaction findings into one result.
-        """
+        """Combine multiple interaction findings into one result."""
         if not interactions:
             return {}
         
-        # Use the most severe finding
         severity_order = {"major": 3, "moderate": 2, "minor": 1, "unknown": 0}
         
         interactions.sort(
@@ -371,7 +308,6 @@ class DrugInteractionService:
         
         best = interactions[0]
         
-        # Combine descriptions if multiple sources
         if len(interactions) > 1:
             descriptions = [i.get("description", "") for i in interactions if i.get("description")]
             best["description"] = " | ".join(set(descriptions))[:1000]
@@ -379,10 +315,7 @@ class DrugInteractionService:
         return best
     
     def _get_fallback_interaction(self, drug1: str, drug2: str) -> Dict[str, Any]:
-        """
-        Fallback interaction data for common drug pairs when API fails.
-        """
-        # Known interactions database (fallback)
+        """Fallback interaction data for common drug pairs when API fails."""
         known_interactions = {
             ("ibuprofen", "lisinopril"): {
                 "found": True,
@@ -421,7 +354,6 @@ class DrugInteractionService:
             },
         }
         
-        # Check both orderings
         key1 = (drug1.lower(), drug2.lower())
         key2 = (drug2.lower(), drug1.lower())
         
@@ -459,19 +391,10 @@ class DrugInteractionService:
         1. Normalizes both drug names
         2. Checks FDA database for interactions
         3. Returns combined result
-        
-        Args:
-            drug1: First drug name (brand or generic)
-            drug2: Second drug name (brand or generic)
-            
-        Returns:
-            Complete interaction check result
         """
-        # Normalize drug names
         norm1 = await self.normalize_drug_name(drug1)
         norm2 = await self.normalize_drug_name(drug2)
         
-        # Check for interaction using normalized names
         interaction = await self.check_fda_interaction(
             norm1["normalized"],
             norm2["normalized"]
