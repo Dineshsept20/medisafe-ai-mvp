@@ -86,6 +86,7 @@ class DrugInteractionService:
             }
         
         # Try RxNorm API
+        api_error = None
         try:
             async with httpx.AsyncClient(timeout=self.timeout) as client:
                 # First, get RxCUI for the drug name
@@ -143,9 +144,11 @@ class DrugInteractionService:
                 logger.warning(f"Drug not found in RxNorm: {drug_name}")
                 
         except httpx.TimeoutException:
-            logger.error(f"RxNorm API timeout for drug: {drug_name}")
+            logger.warning(f"RxNorm API timeout for drug: {drug_name}")
+            api_error = "RxNorm API timed out"
         except Exception as e:
-            logger.error(f"RxNorm API error for drug {drug_name}: {e}")
+            logger.warning(f"RxNorm API error for drug {drug_name}: {e}")
+            api_error = f"RxNorm API error: {e}"
         
         # Fallback: return original name (lowercase)
         return {
@@ -153,7 +156,8 @@ class DrugInteractionService:
             "normalized": drug_lower,
             "confidence": 0.5,
             "found": False,
-            "source": "fallback"
+            "source": "fallback",
+            "api_error": api_error,
         }
     
     async def check_fda_interaction(
@@ -211,11 +215,15 @@ class DrugInteractionService:
                 }
                 
         except httpx.TimeoutException:
-            logger.error(f"FDA API timeout for drugs: {drug1}, {drug2}")
-            return self._get_fallback_interaction(drug1, drug2)
+            logger.warning(f"FDA API timeout for drugs: {drug1}, {drug2}")
+            result = self._get_fallback_interaction(drug1, drug2)
+            result["api_error"] = "FDA API timed out; using fallback data"
+            return result
         except Exception as e:
-            logger.error(f"FDA API error: {e}")
-            return self._get_fallback_interaction(drug1, drug2)
+            logger.warning(f"FDA API error for {drug1} + {drug2}: {e}")
+            result = self._get_fallback_interaction(drug1, drug2)
+            result["api_error"] = f"FDA API error: {e}; using fallback data"
+            return result
     
     async def _search_drug_label(
         self, 
@@ -283,7 +291,7 @@ class DrugInteractionService:
                         }
                         
         except Exception as e:
-            logger.debug(f"Label search failed for {primary_drug}/{search_drug}: {e}")
+            logger.warning(f"FDA label search failed for {primary_drug}/{search_drug}: {e}")
         
         return None
     

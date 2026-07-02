@@ -4,7 +4,7 @@ Database configuration for MediSafe AI MVP.
 Uses SQLAlchemy with async SQLite for database operations.
 """
 
-import os
+import logging
 from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
@@ -12,6 +12,8 @@ from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, Float
 from datetime import datetime
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 # Ensure data directory exists
@@ -95,7 +97,8 @@ async def get_db() -> AsyncSession:
         try:
             yield session
             await session.commit()
-        except Exception:
+        except Exception as e:
+            logger.error(f"Database session error, rolling back: {e}")
             await session.rollback()
             raise
         finally:

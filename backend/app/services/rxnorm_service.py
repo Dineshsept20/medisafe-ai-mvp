@@ -193,7 +193,6 @@ class RxNormService:
         "levitra": "vardenafil",
         
         # Other Common
-        "viagra": "sildenafil",
         "humira": "adalimumab",
         "enbrel": "etanercept",
         "remicade": "infliximab",
@@ -326,7 +325,7 @@ class RxNormService:
                         return candidates[0].get("rxcui")
                         
         except Exception as e:
-            logger.debug(f"Error getting RxCUI for {drug_name}: {e}")
+            logger.warning(f"Error getting RxCUI for {drug_name}: {e}")
         
         return None
     
@@ -358,7 +357,7 @@ class RxNormService:
                     }
                     
         except Exception as e:
-            logger.debug(f"Error getting drug info for RxCUI {rxcui}: {e}")
+            logger.warning(f"Error getting drug info for RxCUI {rxcui}: {e}")
         
         return None
     
@@ -391,7 +390,7 @@ class RxNormService:
                             return concepts[0].get("name", "").lower()
                             
         except Exception as e:
-            logger.debug(f"Error getting generic name for RxCUI {rxcui}: {e}")
+            logger.warning(f"Error getting generic name for RxCUI {rxcui}: {e}")
         
         return None
     
@@ -429,7 +428,7 @@ class RxNormService:
                         })
                         
         except Exception as e:
-            logger.debug(f"Error getting spelling suggestions for {drug_name}: {e}")
+            logger.warning(f"Error getting spelling suggestions for {drug_name}: {e}")
         
         return suggestions
     
@@ -467,7 +466,7 @@ class RxNormService:
                         })
                         
         except Exception as e:
-            logger.debug(f"Error getting approximate matches for {drug_name}: {e}")
+            logger.warning(f"Error getting approximate matches for {drug_name}: {e}")
         
         return matches
     
@@ -511,6 +510,7 @@ class RxNormService:
             return local_result
         
         # Step 2: Try RxNorm API
+        api_error = None
         try:
             rxcui = await self.get_rxcui(original)
             
@@ -580,16 +580,20 @@ class RxNormService:
                         
         except Exception as e:
             logger.warning(f"RxNorm API error for {original}: {e}")
+            api_error = f"RxNorm API error: {e}"
         
         # Fallback: Return original (lowercased) as normalized
         corrected = self._correct_spelling(original)
-        return {
+        result = {
             "original": original,
             "normalized": corrected,
             "confidence": 0.5,
             "found": False,
-            "source": "fallback"
+            "source": "fallback",
         }
+        if api_error:
+            result["api_error"] = api_error
+        return result
     
     async def search_drugs(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
         """
@@ -629,7 +633,7 @@ class RxNormService:
                         "source": "rxnorm"
                     })
         except Exception as e:
-            logger.debug(f"RxNorm search error: {e}")
+            logger.warning(f"RxNorm search error: {e}")
         
         return results[:limit]
 

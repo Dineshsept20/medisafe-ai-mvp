@@ -5,7 +5,6 @@ Contains all endpoint definitions for the drug interaction checker.
 Uses real FDA/RxNorm APIs and LLM service for explanations.
 """
 
-from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -70,6 +69,10 @@ async def check_interaction(
         drug2_info = result["drug2"]
         interaction_data = result["interaction"]
         
+        # Log any API errors from upstream services
+        if interaction_data.get("api_error"):
+            logger.warning(f"Interaction check used fallback: {interaction_data['api_error']}")
+        
         # Step 3: Generate AI explanation
         logger.info(f"Generating explanation for severity: {interaction_data.get('severity', 'unknown')}")
         ai_explanation = await llm_service.generate_explanation(
@@ -89,19 +92,24 @@ async def check_interaction(
         processing_time = (time.time() - start_time) * 1000
         
         # Step 4: Save to database
-        check_record = InteractionCheck(
-            drug1_input=request.drug1,
-            drug1_normalized=drug1_info["normalized"],
-            drug2_input=request.drug2,
-            drug2_normalized=drug2_info["normalized"],
-            interaction_found=interaction.found,
-            severity=interaction.severity,
-            fda_description=interaction.fda_description,
-            ai_explanation=interaction.ai_explanation,
-            processing_time_ms=processing_time,
-        )
-        db.add(check_record)
-        await db.commit()
+        try:
+            check_record = InteractionCheck(
+                drug1_input=request.drug1,
+                drug1_normalized=drug1_info["normalized"],
+                drug2_input=request.drug2,
+                drug2_normalized=drug2_info["normalized"],
+                interaction_found=interaction.found,
+                severity=interaction.severity,
+                fda_description=interaction.fda_description,
+                ai_explanation=interaction.ai_explanation,
+                processing_time_ms=processing_time,
+            )
+            db.add(check_record)
+            await db.commit()
+        except Exception as db_err:
+            logger.error(f"Failed to save interaction check to database: {db_err}")
+            # Don't fail the request just because history couldn't be saved
+            await db.rollback()
         
         logger.info(f"Check completed in {processing_time:.2f}ms")
         
@@ -123,8 +131,10 @@ async def check_interaction(
             processing_time_ms=processing_time,
         )
         
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Error checking interaction: {e}")
+        logger.error(f"Error checking interaction: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error processing request: {str(e)}")
 
 
@@ -252,12 +262,16 @@ async def get_history(
     
     Returns the most recent checks with their results.
     """
-    result = await db.execute(
-        select(InteractionCheck)
-        .order_by(InteractionCheck.created_at.desc())
-        .limit(limit)
-    )
-    checks = result.scalars().all()
+    try:
+        result = await db.execute(
+            select(InteractionCheck)
+            .order_by(InteractionCheck.created_at.desc())
+            .limit(limit)
+        )
+        checks = result.scalars().all()
+    except Exception as e:
+        logger.error(f"Failed to fetch history: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve check history")
     
     items = [
         HistoryItem(
@@ -292,36 +306,40 @@ async def get_stats(db: AsyncSession = Depends(get_db)):
     - Breakdown by severity
     - Average processing time
     """
-    # Total checks
-    total_result = await db.execute(select(func.count(InteractionCheck.id)))
-    total_checks = total_result.scalar() or 0
-    
-    # Interactions found
-    found_result = await db.execute(
-        select(func.count(InteractionCheck.id))
-        .where(InteractionCheck.interaction_found == True)
-    )
-    interactions_found = found_result.scalar() or 0
-    
-    # Severity breakdown
-    severity_result = await db.execute(
-        select(InteractionCheck.severity, func.count(InteractionCheck.id))
-        .group_by(InteractionCheck.severity)
-    )
-    severity_breakdown = {row[0]: row[1] for row in severity_result.all()}
-    
-    # Average processing time
-    avg_result = await db.execute(
-        select(func.avg(InteractionCheck.processing_time_ms))
-    )
-    avg_time = avg_result.scalar() or 0.0
-    
-    return StatsResponse(
-        total_checks=total_checks,
-        interactions_found=interactions_found,
-        severity_breakdown=severity_breakdown,
-        avg_processing_time_ms=round(avg_time, 2),
-    )
+    try:
+        # Total checks
+        total_result = await db.execute(select(func.count(InteractionCheck.id)))
+        total_checks = total_result.scalar() or 0
+        
+        # Interactions found
+        found_result = await db.execute(
+            select(func.count(InteractionCheck.id))
+            .where(InteractionCheck.interaction_found.is_(True))
+        )
+        interactions_found = found_result.scalar() or 0
+        
+        # Severity breakdown
+        severity_result = await db.execute(
+            select(InteractionCheck.severity, func.count(InteractionCheck.id))
+            .group_by(InteractionCheck.severity)
+        )
+        severity_breakdown = {row[0]: row[1] for row in severity_result.all()}
+        
+        # Average processing time
+        avg_result = await db.execute(
+            select(func.avg(InteractionCheck.processing_time_ms))
+        )
+        avg_time = avg_result.scalar() or 0.0
+        
+        return StatsResponse(
+            total_checks=total_checks,
+            interactions_found=interactions_found,
+            severity_breakdown=severity_breakdown,
+            avg_processing_time_ms=round(avg_time, 2),
+        )
+    except Exception as e:
+        logger.error(f"Failed to fetch statistics: {e}")
+        raise HTTPException(status_code=500, detail="Failed to retrieve statistics")
 
 
 @router.get(
