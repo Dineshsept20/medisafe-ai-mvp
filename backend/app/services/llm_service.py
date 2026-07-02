@@ -6,7 +6,7 @@ Supports multiple providers: mock (default), ollama, groq, openai.
 """
 
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any
 from abc import ABC, abstractmethod
 
 from app.config import settings
@@ -231,7 +231,7 @@ class GroqLLMProvider(BaseLLMProvider):
     
     def __init__(self):
         self.api_key = settings.groq_api_key
-        self.model = settings.groq_model
+        self.model = getattr(settings, "groq_model", "llama-3.1-8b-instant")
     
     async def generate_explanation(
         self, 

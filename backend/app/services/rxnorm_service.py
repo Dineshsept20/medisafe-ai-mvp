@@ -193,7 +193,6 @@ class RxNormService:
         "levitra": "vardenafil",
         
         # Other Common
-        "viagra": "sildenafil",
         "humira": "adalimumab",
         "enbrel": "etanercept",
         "remicade": "infliximab",

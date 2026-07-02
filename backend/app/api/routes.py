@@ -5,7 +5,7 @@ Contains all endpoint definitions for the drug interaction checker.
 Uses real FDA/RxNorm APIs and LLM service for explanations.
 """
 
-from datetime import datetime
+import re
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -34,6 +34,24 @@ logger = logging.getLogger(__name__)
 # Create router
 router = APIRouter(prefix="/api", tags=["Drug Interactions"])
 
+# Allowed characters for drug names: letters, digits, spaces, hyphens, parentheses, periods
+_DRUG_NAME_PATTERN = re.compile(r"^[a-zA-Z0-9\s\-\(\)\.,']+$")
+
+
+def _sanitize_drug_name(name: str) -> str:
+    """Validate and sanitize a drug name input."""
+    name = name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Drug name cannot be empty.")
+    if len(name) > 100:
+        raise HTTPException(status_code=400, detail="Drug name is too long (max 100 characters).")
+    if not _DRUG_NAME_PATTERN.match(name):
+        raise HTTPException(
+            status_code=400,
+            detail="Drug name contains invalid characters. Only letters, numbers, spaces, hyphens, and periods are allowed.",
+        )
+    return name
+
 
 @router.post(
     "/check",
@@ -61,10 +79,14 @@ async def check_interaction(
     import time
     start_time = time.time()
     
+    # Sanitize inputs
+    drug1_clean = _sanitize_drug_name(request.drug1)
+    drug2_clean = _sanitize_drug_name(request.drug2)
+    
     try:
         # Step 1 & 2: Check interaction (includes normalization)
-        logger.info(f"Checking interaction: {request.drug1} + {request.drug2}")
-        result = await drug_service.check_interaction(request.drug1, request.drug2)
+        logger.info(f"Checking interaction: {drug1_clean} + {drug2_clean}")
+        result = await drug_service.check_interaction(drug1_clean, drug2_clean)
         
         drug1_info = result["drug1"]
         drug2_info = result["drug2"]
@@ -90,9 +112,9 @@ async def check_interaction(
         
         # Step 4: Save to database
         check_record = InteractionCheck(
-            drug1_input=request.drug1,
+            drug1_input=drug1_clean,
             drug1_normalized=drug1_info["normalized"],
-            drug2_input=request.drug2,
+            drug2_input=drug2_clean,
             drug2_normalized=drug2_info["normalized"],
             interaction_found=interaction.found,
             severity=interaction.severity,
@@ -109,12 +131,12 @@ async def check_interaction(
             success=True,
             drugs=DrugsResponse(
                 drug1=DrugInfo(
-                    input=request.drug1,
+                    input=drug1_clean,
                     normalized=drug1_info["normalized"],
                     found=drug1_info.get("found", True),
                 ),
                 drug2=DrugInfo(
-                    input=request.drug2,
+                    input=drug2_clean,
                     normalized=drug2_info["normalized"],
                     found=drug2_info.get("found", True),
                 ),
@@ -299,7 +321,7 @@ async def get_stats(db: AsyncSession = Depends(get_db)):
     # Interactions found
     found_result = await db.execute(
         select(func.count(InteractionCheck.id))
-        .where(InteractionCheck.interaction_found == True)
+        .where(InteractionCheck.interaction_found.is_(True))
     )
     interactions_found = found_result.scalar() or 0
     

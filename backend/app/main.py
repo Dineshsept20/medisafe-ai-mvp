@@ -5,12 +5,15 @@ Drug Interaction Checker with AI-Powered Plain Language Explanations.
 """
 
 import logging
+import time
+from collections import defaultdict
 from contextlib import asynccontextmanager
 from datetime import datetime
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.config import settings
 from app.database import create_tables
@@ -58,34 +61,64 @@ app = FastAPI(
 A drug interaction checker that explains interactions in **plain English** using AI.
 
 ### Features:
-- 🔍 Check interactions between two drugs
-- 💊 Automatic brand → generic name conversion
-- 🤖 AI-powered plain language explanations
-- 📊 Check history and statistics
-- 🔎 Drug name autocomplete
+- Check interactions between two drugs
+- Automatic brand to generic name conversion
+- AI-powered plain language explanations
+- Check history and statistics
+- Drug name autocomplete
 
 ### How it works:
 1. Enter two drug names (brand or generic)
 2. Get instant interaction check results
 3. Receive easy-to-understand AI explanation
 
-⚠️ **Disclaimer:** This is for educational purposes only. 
+Disclaimer: This is for educational purposes only. 
 Always consult your doctor or pharmacist for medical advice.
 """,
     version=settings.app_version,
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
+    docs_url="/docs" if settings.debug else None,
+    redoc_url="/redoc" if settings.debug else None,
 )
 
+
+# Rate limiting middleware
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    """Simple in-memory rate limiter per client IP."""
+
+    def __init__(self, app, max_requests: int = 30, window_seconds: int = 60):
+        super().__init__(app)
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self.requests: dict = defaultdict(list)
+
+    async def dispatch(self, request: Request, call_next):
+        client_ip = request.client.host if request.client else "unknown"
+        now = time.time()
+        # Prune old entries
+        self.requests[client_ip] = [
+            t for t in self.requests[client_ip]
+            if now - t < self.window_seconds
+        ]
+        if len(self.requests[client_ip]) >= self.max_requests:
+            return JSONResponse(
+                status_code=429,
+                content={"error": "Rate limit exceeded. Please try again later."},
+            )
+        self.requests[client_ip].append(now)
+        response = await call_next(request)
+        return response
+
+
+app.add_middleware(RateLimitMiddleware, max_requests=settings.rate_limit_per_minute)
 
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 
@@ -147,7 +180,7 @@ async def global_exception_handler(request: Request, exc: Exception):
         content=ErrorResponse(
             success=False,
             error="Internal server error",
-            detail=str(exc) if settings.debug else None,
+            detail=str(exc) if settings.debug else "An unexpected error occurred.",
             timestamp=datetime.utcnow(),
         ).model_dump(mode="json"),
     )

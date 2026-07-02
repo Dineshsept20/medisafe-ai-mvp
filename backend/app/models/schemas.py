@@ -135,10 +135,12 @@ class HistoryItem(BaseModel):
     """A single item in the check history."""
     id: int
     drug1: str
+    drug1_normalized: Optional[str] = None
     drug2: str
+    drug2_normalized: Optional[str] = None
     interaction_found: bool
     severity: Optional[str]
-    created_at: datetime
+    checked_at: datetime
 
 
 class HistoryResponse(BaseModel):
@@ -153,10 +155,11 @@ class StatsResponse(BaseModel):
     """Response for statistics endpoint."""
     total_checks: int = Field(..., description="Total number of interaction checks")
     interactions_found: int = Field(..., description="Number of checks with interactions found")
-    most_checked_drugs: List[dict] = Field(
-        default=[], 
-        description="Most frequently checked drugs"
+    severity_breakdown: dict = Field(
+        default={}, 
+        description="Breakdown by severity level"
     )
+    avg_processing_time_ms: float = Field(default=0.0, description="Average processing time in ms")
 
 
 class HealthResponse(BaseModel):

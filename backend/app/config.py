@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     # Application info
     app_name: str = "MediSafe AI MVP"
     app_version: str = "0.1.0"
-    debug: bool = True
+    debug: bool = False
     
     # API settings
     api_v1_prefix: str = "/api"
@@ -37,7 +37,11 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.1:8b"
     groq_api_key: str = ""
+    groq_model: str = "llama-3.1-8b-instant"
     openai_api_key: str = ""
+    
+    # Rate limiting
+    rate_limit_per_minute: int = 30
     
     # Timeout settings (seconds)
     external_api_timeout: int = 10
